@@ -6,5 +6,6 @@ using UnityEngine;
 public interface ISelectInput
 {
     bool WasPressedThisFrame { get; }
+    bool IsPressed { get; }
     Ray GetPointerRay(); // world-space aim ray
 }

@@ -36,6 +36,17 @@ public class XRSelectInput : ISelectInput
         }
     }
 
+    public bool IsPressed
+    {
+        get
+        {
+            if (GetController() != null)
+                return triggerAction.IsPressed();
+
+            return IsPinching();
+        }
+    }
+
     public Ray GetPointerRay()
     {
         XRController ctrl = GetController();

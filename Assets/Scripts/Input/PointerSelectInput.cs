@@ -8,6 +8,8 @@ public class PointerSelectInput : ISelectInput
 {
     public bool WasPressedThisFrame => Pointer.current != null && Pointer.current.press.wasPressedThisFrame;
 
+    public bool IsPressed => Pointer.current != null && Pointer.current.press.isPressed;
+
     public Ray GetPointerRay()
     {
         Camera cam = Camera.main;
