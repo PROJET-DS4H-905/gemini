@@ -165,6 +165,7 @@ public class M2MqttConnection : IMqttConnection
 
   private void SubscribeOnBroker(string topic, MqttQosLevel qosLevel)
   {
+    Debug.Log($"Subscribe request recieved for the topic: {topic}");
     try
     {
       client.Subscribe(new[] { topic }, new[] { (byte)qosLevel });

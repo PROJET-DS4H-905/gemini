@@ -81,6 +81,7 @@ public class MqttJsConnection : IMqttConnection
 
   public void Subscribe(string topic, MqttQosLevel qosLevel = MqttQosLevel.AtMostOnce)
   {
+    Debug.Log($"Subscribe request recieved for the topic: {topic}");
     if (string.IsNullOrEmpty(topic))
       return;
 

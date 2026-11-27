@@ -7,9 +7,9 @@ public class Connector : MonoBehaviour
 {
   public event Action OnConnected;
 
-  [Header("MQTT Configuration")]
-  [SerializeField] private string publishTopic = "FABLAB_21_22/unity/test/out";
-  [SerializeField] private string messageToSend = "Bonjour de Unity 6.0 !";
+  // [Header("MQTT Configuration")]
+  // [SerializeField] private string publishTopic = "FABLAB_21_22/unity/test/out";
+  // [SerializeField] private string messageToSend = "Bonjour de Unity 6.0 !";
 
   [Header("Reconnexion automatique")]
   public float reconnectCheckInterval = 5f;
@@ -100,8 +100,8 @@ public class Connector : MonoBehaviour
     if (Connection == null)
       return;
 
-    Connection.Publish(publishTopic, Encoding.UTF8.GetBytes(messageToSend), MqttQosLevel.AtLeastOnce, false);
-    Debug.Log("Message publié sur " + publishTopic + " : " + messageToSend);
+    // Connection.Publish(publishTopic, Encoding.UTF8.GetBytes(messageToSend), MqttQosLevel.AtLeastOnce, false);
+    // Debug.Log("Message publié sur " + publishTopic + " : " + messageToSend);
   }
 
   void HandleDisconnected()

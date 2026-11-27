@@ -9,18 +9,12 @@ public class Subscriber : MonoBehaviour {
   [SerializeField] private Connector connector;
   private Coroutine waitRoutine;
   private bool logicStarted;
-  private InfoCard infoCard;
+  [SerializeField] private TMPro.TMP_Text textField;
   private volatile string pendingText;
 
   public string topic;
 
 //-------------Unity LifeCycles-------------
-
-  private void Awake()
-  {
-    infoCard = GetComponent<InfoCard>();
-  }
-
   private void OnEnable()
   {
     if (logicStarted) return;                 // don't re-run
@@ -40,12 +34,12 @@ public class Subscriber : MonoBehaviour {
   private void Update()
   {
     // OnMessageReceived peut tourner sur le thread M2Mqtt ; on applique ici, sur le main thread.
-    if (pendingText == null || infoCard == null)
+    if (pendingText == null || textField == null)
       return;
 
     string text = pendingText;
     pendingText = null;
-    infoCard.SetText(text);
+    textField.text = text;
   }
 
 //-------------Class Functions-------------
@@ -73,7 +67,7 @@ public class Subscriber : MonoBehaviour {
 
     Debug.Log($"Subscriber recieved [{receivedTopic}] {msg}");
 
-    if (infoCard == null) return;
+    if (textField == null) return;
 
     // Tentative de parsing du JSON reçu. Ce handler peut tourner sur le thread M2Mqtt :
     // on ne touche donc à AUCUN objet Unity ici, on prépare seulement la chaîne,
