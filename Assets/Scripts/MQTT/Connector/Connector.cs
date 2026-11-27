@@ -11,6 +11,10 @@ public class Connector : MonoBehaviour
   // [SerializeField] private string publishTopic = "FABLAB_21_22/unity/test/out";
   // [SerializeField] private string messageToSend = "Bonjour de Unity 6.0 !";
 
+  [Header("Identifiants MQTT")]
+  [Tooltip("URL HTTP renvoyant les identifiants MQTT au format JSON.")]
+  [SerializeField] private string credentialsUrl = "http://127.0.0.1:3000/credentials";
+
   [Header("Reconnexion automatique")]
   public float reconnectCheckInterval = 5f;
 
@@ -31,7 +35,7 @@ public class Connector : MonoBehaviour
 
   IEnumerator Start()
   {
-    yield return MqttSecrets.LoadAsync(loaded => secrets = loaded);
+    yield return MqttSecrets.LoadAsync(credentialsUrl, loaded => secrets = loaded);
 
     if (secrets == null)
       yield break;

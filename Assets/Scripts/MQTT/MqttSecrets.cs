@@ -1,6 +1,5 @@
 using System;
 using System.Collections;
-using System.IO;
 using UnityEngine;
 using UnityEngine.Networking;
 using Newtonsoft.Json;
@@ -8,6 +7,8 @@ using Newtonsoft.Json;
 [System.Serializable]
 public class MqttSecrets
 {
+    private const int RequestTimeoutSeconds = 5;
+
     public string broker;
     public int port;
 
@@ -19,63 +20,54 @@ public class MqttSecrets
     // Optional full WebSocket URL, used only by the WebGL implementation.
     public string websocketUrl;
 
-    public static IEnumerator LoadAsync(Action<MqttSecrets> onLoaded)
+    public static IEnumerator LoadAsync(string url, Action<MqttSecrets> onLoaded)
     {
-        const string fileName = "secrets.json";
-        bool useWebRequest = RequiresWebRequest();
-        string location = useWebRequest
-            ? Application.streamingAssetsPath + "/" + fileName
-            : Path.Combine(Application.streamingAssetsPath, fileName);
-
-        if (useWebRequest)
+        if (string.IsNullOrWhiteSpace(url))
         {
-            using (UnityWebRequest request = UnityWebRequest.Get(location))
+            Debug.LogError("MQTT credentials URL is empty.");
+            onLoaded?.Invoke(null);
+            yield break;
+        }
+
+        string trimmedUrl = url.Trim();
+
+        using (UnityWebRequest request = UnityWebRequest.Get(trimmedUrl))
+        {
+            request.timeout = RequestTimeoutSeconds;
+
+            UnityWebRequestAsyncOperation operation;
+            try
             {
-                yield return request.SendWebRequest();
-
-                if (request.result != UnityWebRequest.Result.Success)
-                {
-                    Debug.LogError($"Unable to load MQTT secrets from {location}: {request.error}");
-                    onLoaded?.Invoke(null);
-                    yield break;
-                }
-
-                onLoaded?.Invoke(Parse(request.downloadHandler.text, location));
+                operation = request.SendWebRequest();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"Unable to request MQTT credentials from {trimmedUrl}: {ex.Message}");
+                onLoaded?.Invoke(null);
+                yield break;
             }
 
-            yield break;
-        }
+            yield return operation;
 
-        if (!File.Exists(location))
-        {
-            Debug.LogError($"Secrets file not found at {location}. Copy secrets.example.json to secrets.json and fill in the values.");
-            onLoaded?.Invoke(null);
-            yield break;
-        }
+            if (request.result != UnityWebRequest.Result.Success)
+            {
+                Debug.LogError($"Unable to load MQTT credentials from {trimmedUrl}: {request.error}");
+                onLoaded?.Invoke(null);
+                yield break;
+            }
 
-        string json;
-        try
-        {
-            json = File.ReadAllText(location);
-        }
-        catch (Exception ex)
-        {
-            Debug.LogError($"Unable to read MQTT secrets at {location}: {ex.Message}");
-            onLoaded?.Invoke(null);
-            yield break;
-        }
+            MqttSecrets secrets = Parse(request.downloadHandler.text, trimmedUrl);
 
-        onLoaded?.Invoke(Parse(json, location));
-    }
+            if (secrets != null &&
+                string.IsNullOrEmpty(secrets.broker) &&
+                string.IsNullOrEmpty(secrets.websocketUrl))
+            {
+                Debug.LogError($"MQTT credentials from {trimmedUrl} contain no broker or websocketUrl.");
+                secrets = null;
+            }
 
-    private static bool RequiresWebRequest()
-    {
-#if UNITY_WEBGL && !UNITY_EDITOR
-        return true;
-#else
-        // Android serves StreamingAssets from a jar:file:// URL.
-        return Application.streamingAssetsPath.Contains("://");
-#endif
+            onLoaded?.Invoke(secrets);
+        }
     }
 
     private static MqttSecrets Parse(string json, string location)
@@ -84,13 +76,13 @@ public class MqttSecrets
         {
             MqttSecrets secrets = JsonConvert.DeserializeObject<MqttSecrets>(json);
             if (secrets == null)
-                Debug.LogError($"MQTT secrets at {location} are empty.");
+                Debug.LogError($"MQTT credentials at {location} are empty.");
 
             return secrets;
         }
         catch (Exception ex)
         {
-            Debug.LogError($"Unable to parse MQTT secrets at {location}: {ex.Message}");
+            Debug.LogError($"Unable to parse MQTT credentials at {location}: {ex.Message}");
             return null;
         }
     }
