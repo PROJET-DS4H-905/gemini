@@ -2,8 +2,9 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
-/// Non-XR look: reads the project-wide "Player/Look" action (mouse/touch/gamepad)
-/// and rotates the camera, with desktop cursor lock (Esc unlock / click re-lock).
+/// Non-XR look: reads the project-wide "Player/Look" action (mouse/gamepad) and
+/// rotates the camera, with desktop cursor lock (Esc unlock / click re-lock).
+/// On touch screens only right-half touches look; the left half drives movement.
 /// </summary>
 public class PointerLookInput : ILookInput
 {
@@ -34,6 +35,14 @@ public class PointerLookInput : ILookInput
 
     public void UpdateLook(Transform cameraTransform)
     {
+        // Touch look is read directly so the left-hand movement joystick does
+        // not also rotate the camera. Only right-half touches look.
+        if (TouchInputZones.TryReadLookDelta(out Vector2 touchDelta))
+        {
+            ApplyLookDelta(touchDelta, cameraTransform);
+            return;
+        }
+
         if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
             UnlockCursor();
 
@@ -47,7 +56,11 @@ public class PointerLookInput : ILookInput
         if (lookAction == null)
             return;
 
-        Vector2 delta = lookAction.ReadValue<Vector2>();
+        ApplyLookDelta(lookAction.ReadValue<Vector2>(), cameraTransform);
+    }
+
+    private void ApplyLookDelta(Vector2 delta, Transform cameraTransform)
+    {
         yaw += delta.x * sensitivity;
         pitch -= delta.y * sensitivity;               // up = look up
         pitch = Mathf.Clamp(pitch, -pitchClamp, pitchClamp);
