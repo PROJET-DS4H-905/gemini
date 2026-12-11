@@ -3,10 +3,15 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Text;
 using Newtonsoft.Json;
+using Unity.Collections;
+using Unity.Mathematics;
+using System.Reflection.Metadata;
+using Newtonsoft.Json.Linq;
 
 public class Subscriber : MonoBehaviour {
 
   [SerializeField] private Connector connector;
+  [SerializeField] private string[] desiredValues;
   private Coroutine waitRoutine;
   private bool logicStarted;
   [SerializeField] private TMPro.TMP_Text textField;
@@ -69,19 +74,34 @@ public class Subscriber : MonoBehaviour {
 
     if (textField == null) return;
 
-    // Tentative de parsing du JSON reçu. Ce handler peut tourner sur le thread M2Mqtt :
-    // on ne touche donc à AUCUN objet Unity ici, on prépare seulement la chaîne,
-    // qui sera appliquée dans Update() sur le main thread.
     try
     {
-      var data = JsonConvert.DeserializeObject<Dictionary<string, object>>(msg);
-      if (data == null || data.Count == 0) return;
+      // var data = JsonConvert.DeserializeObject<Dictionary<string, object>>(msg);
+      var data = JToken.Parse(msg);
+      if (data == null) return;
 
       var sb = new StringBuilder();
-      foreach (var kvp in data)
-        sb.AppendLine($"{kvp.Key}: {kvp.Value}");
+      foreach (string keyString in desiredValues)
+      {
+        string[] parts = keyString.Split('.');
+        JToken token = data;
+        bool found = true;
 
-      pendingText = sb.ToString().TrimEnd();
+        for (int i = 0; i < parts.Length; i++)
+        {
+          if (token is JObject obj && obj.TryGetValue(parts[i], out var next))
+            token = next;
+          else
+          {
+            found = false;
+            break;
+          }
+        }
+
+        string last = parts[parts.Length - 1];
+        sb.AppendLine($"{last}: {(found ? token.ToString() : "<not found>")}");
+      }
+      pendingText = sb.ToString();
     }
     catch (System.Exception ex)
     {

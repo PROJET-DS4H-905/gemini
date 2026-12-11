@@ -11,7 +11,7 @@
     },
     "com.unity.burst": {
       "version": "2.0.0",
-      "depth": 2,
+      "depth": 1,
       "source": "builtin",
       "dependencies": {}
     },
@@ -268,6 +268,17 @@
         "com.unity.xr.legacyinputhelpers": "2.1.2"
       },
       "url": "https://packages.unity.com"
+    },
+    "org.nesnausk.gaussian-splatting": {
+      "version": "https://github.com/aras-p/UnityGaussianSplatting.git?path=/package",
+      "depth": 0,
+      "source": "git",
+      "dependencies": {
+        "com.unity.burst": "1.8.8",
+        "com.unity.collections": "2.1.4",
+        "com.unity.mathematics": "1.2.6"
+      },
+      "hash": "0cc0bf8bb0e9af75ff1c002592024f86057ced58"
     },
     "com.unity.modules.accessibility": {
       "version": "1.0.0",
