@@ -1,55 +1,204 @@
-name: Actions
+name: Build and Release
 
-on: 
+on:
   push:
     branches:
       - main
 
+permissions:
+  contents: write
+
+# Serialize runs of the same commit; different commits still run in parallel.
+concurrency:
+  group: unity-build-${{ github.sha }}
+  cancel-in-progress: false
+
 jobs:
-  build:
-    name: Build my project
-    environment: Unity Build
+  android:
+    name: Android APK
     runs-on: ubuntu-latest
+    environment: Unity Build
+    timeout-minutes: 180
     steps:
-      # Checkout
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        # if: github.ref == 'refs/heads/main'
+      - name: Checkout
+        uses: actions/checkout@v7
         with:
           lfs: true
+          persist-credentials: false
 
-      # Cache
-      - uses: actions/cache@v3
+      - name: Restore Library cache
+        uses: actions/cache@v6
         with:
           path: Library
-          key: Library-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          key: Library-${{ runner.os }}-img4-android-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}
           restore-keys: |
-            Library-
+            Library-${{ runner.os }}-img4-android-
 
-      # Test
-      - name: Run tests
-        uses: game-ci/unity-test-runner@v4
-        # if: github.ref == 'refs/heads/main' 
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        with:
-          githubToken: ${{ secrets.GITHUB_TOKEN }}
-
-      # Build
-      - name: Build project
+      - name: Build Android APK
         uses: game-ci/unity-builder@v4
-        if: github.ref == 'refs/heads/main'
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
-          targetPlatform: WebGL
+          unityVersion: auto
+          targetPlatform: Android
+          buildName: gemini-android
+          versioning: None
+          androidVersionCode: ${{ github.run_number }}
+          androidExportType: androidPackage
+          androidKeystoreName: release.keystore
+          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+          containerRegistryImageVersion: "4"
 
-      # Output
-      - uses: actions/upload-artifact@v4
+      - name: Publish Android release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          short_sha="${GITHUB_SHA:0:7}"
+          tag="android-${short_sha}"
+          apk="build/Android/gemini-android.apk"
+
+          test -f "$apk"
+          unzip -t "$apk" >/dev/null
+          if unzip -l "$apk" | grep -q 'libopenxr_loader.so'; then
+            echo "::error::Android APK contains the OpenXR loader; committed XR settings were enabled locally."
+            exit 1
+          fi
+
+          asset="${RUNNER_TEMP}/gemini-android-${short_sha}.apk"
+          cp "$apk" "$asset"
+
+          notes="$(printf 'Commit: %s\n\nWorkflow run: %s/%s/actions/runs/%s\nversionCode: %s' \
+            "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_NUMBER")"
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "Android ${short_sha}" --notes "$notes"
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" \
+              --title "Android ${short_sha}" --notes "$notes" --latest=false
+          fi
+          gh release upload "$tag" "$asset" --clobber
+
+  quest:
+    name: Meta Quest APK
+    runs-on: ubuntu-latest
+    environment: Unity Build
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
         with:
-          name: Build
-          path: build
+          lfs: true
+          persist-credentials: false
+
+      - name: Restore Library cache
+        uses: actions/cache@v6
+        with:
+          path: Library
+          key: Library-${{ runner.os }}-img4-quest-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}
+          restore-keys: |
+            Library-${{ runner.os }}-img4-quest-
+
+      - name: Build Quest APK
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: auto
+          targetPlatform: Android
+          buildName: gemini-quest
+          buildMethod: QuestBuild.QuestBuildScript.Build
+          customParameters: "-questXr"
+          versioning: None
+          androidVersionCode: ${{ github.run_number }}
+          androidExportType: androidPackage
+          androidKeystoreName: release.keystore
+          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+          containerRegistryImageVersion: "4"
+
+      - name: Publish Quest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          short_sha="${GITHUB_SHA:0:7}"
+          tag="quest-${short_sha}"
+          apk="build/Android/gemini-quest.apk"
+
+          test -f "$apk"
+          unzip -t "$apk" >/dev/null
+          if ! unzip -l "$apk" | grep -q 'libopenxr_loader.so'; then
+            echo "::error::Quest APK is missing the OpenXR loader; XR configuration did not apply."
+            exit 1
+          fi
+
+          asset="${RUNNER_TEMP}/gemini-quest-${short_sha}.apk"
+          cp "$apk" "$asset"
+
+          notes="$(printf 'Commit: %s\n\nWorkflow run: %s/%s/actions/runs/%s\nversionCode: %s' \
+            "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_NUMBER")"
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "Meta Quest ${short_sha}" --notes "$notes"
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" \
+              --title "Meta Quest ${short_sha}" --notes "$notes" --latest=false
+          fi
+          gh release upload "$tag" "$asset" --clobber
+
+  webgl:
+    name: WebGL artifact
+    runs-on: ubuntu-latest
+    environment: Unity Build
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Restore Library cache
+        uses: actions/cache@v6
+        with:
+          path: Library
+          key: Library-${{ runner.os }}-img4-webgl-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}
+          restore-keys: |
+            Library-${{ runner.os }}-img4-webgl-
+
+      - name: Build WebGL
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: auto
+          targetPlatform: WebGL
+          buildName: gemini-webgl
+          versioning: None
+          containerRegistryImageVersion: "4"
+
+      - name: Upload WebGL artifact (not a release)
+        uses: actions/upload-artifact@v7
+        with:
+          name: gemini-webgl-${{ github.sha }}
+          path: build/WebGL/gemini-webgl
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true

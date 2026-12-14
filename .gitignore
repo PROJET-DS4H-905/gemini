@@ -110,3 +110,8 @@ InitTestScene*.unity*
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+# Android signing material (kept in GitHub Secrets, never committed)
+*.keystore
+*.jks
+*.keystore.b64
