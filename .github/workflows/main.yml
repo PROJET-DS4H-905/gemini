@@ -8,9 +8,9 @@ on:
 permissions:
   contents: read
 
-# Serialize runs of the same commit on the same branch; different commits/branches run in parallel.
+# Run one workflow at a time: parallel Unity builds compete for the same Unity license seats.
 concurrency:
-  group: unity-build-${{ github.ref }}-${{ github.sha }}
+  group: unity-build
   cancel-in-progress: false
 
 jobs:
@@ -50,9 +50,6 @@ jobs:
           lfs: true
           persist-credentials: false
 
-      - name: Prepare runner memory
-        uses: ./.github/actions/prepare-runner
-
       - name: Restore Library cache
         uses: ./.github/actions/unity-library-cache
         with:
@@ -86,9 +83,12 @@ jobs:
           path: build/Android/gemini-android.apk
           retention-days: 30
 
+  # Unity Personal licenses allow only a limited number of concurrent activations,
+  # so the Unity builds are chained and run one at a time.
   quest:
     name: Meta Quest APK
-    needs: [validate-license]
+    needs: [validate-license, android]
+    if: ${{ !cancelled() && needs.validate-license.result == 'success' }}
     runs-on: ubuntu-latest
     environment: Unity Build
     timeout-minutes: 180
@@ -100,9 +100,6 @@ jobs:
         with:
           lfs: true
           persist-credentials: false
-
-      - name: Prepare runner memory
-        uses: ./.github/actions/prepare-runner
 
       - name: Restore Library cache
         uses: ./.github/actions/unity-library-cache
@@ -141,7 +138,8 @@ jobs:
 
   webgl:
     name: WebGL artifact
-    needs: [validate-license]
+    needs: [validate-license, android, quest]
+    if: ${{ !cancelled() && needs.validate-license.result == 'success' }}
     runs-on: ubuntu-latest
     environment: Unity Build
     timeout-minutes: 180
@@ -155,9 +153,6 @@ jobs:
         with:
           lfs: true
           persist-credentials: false
-
-      - name: Prepare runner memory
-        uses: ./.github/actions/prepare-runner
 
       - name: Restore Library cache
         uses: ./.github/actions/unity-library-cache
