@@ -27,6 +27,32 @@ jobs:
           lfs: true
           persist-credentials: false
 
+      - name: Validate Unity license secrets
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "Repository: ${GITHUB_REPOSITORY} | ref: ${GITHUB_REF}"
+          if [ -n "${UNITY_LICENSE:-}" ]; then
+            if printf '%s' "$UNITY_LICENSE" | grep -q '<DeveloperData Value='; then
+              echo "UNITY_LICENSE is set and looks like a raw .ulf file."
+            else
+              echo "::error::UNITY_LICENSE is set but does not look like a raw .ulf file (expected XML containing <DeveloperData Value=...>; not base64)."
+              exit 1
+            fi
+          elif [ -n "${UNITY_SERIAL:-}" ]; then
+            echo "UNITY_SERIAL is set."
+          else
+            echo "::error::Neither UNITY_LICENSE nor UNITY_SERIAL is available to this job. Add it under Settings > Secrets and variables > Actions (repository secrets) or under the 'Unity Build' environment as a SECRET (not a variable), for the PROJET-DS4H-905/gemini repository."
+            exit 1
+          fi
+          if [ -z "${UNITY_EMAIL:-}" ] || [ -z "${UNITY_PASSWORD:-}" ]; then
+            echo "::warning::UNITY_EMAIL and/or UNITY_PASSWORD are not set; personal-license activation usually needs both."
+          fi
+
       - name: Restore Library cache
         uses: actions/cache@v6
         with:
@@ -97,6 +123,32 @@ jobs:
         with:
           lfs: true
           persist-credentials: false
+
+      - name: Validate Unity license secrets
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "Repository: ${GITHUB_REPOSITORY} | ref: ${GITHUB_REF}"
+          if [ -n "${UNITY_LICENSE:-}" ]; then
+            if printf '%s' "$UNITY_LICENSE" | grep -q '<DeveloperData Value='; then
+              echo "UNITY_LICENSE is set and looks like a raw .ulf file."
+            else
+              echo "::error::UNITY_LICENSE is set but does not look like a raw .ulf file (expected XML containing <DeveloperData Value=...>; not base64)."
+              exit 1
+            fi
+          elif [ -n "${UNITY_SERIAL:-}" ]; then
+            echo "UNITY_SERIAL is set."
+          else
+            echo "::error::Neither UNITY_LICENSE nor UNITY_SERIAL is available to this job. Add it under Settings > Secrets and variables > Actions (repository secrets) or under the 'Unity Build' environment as a SECRET (not a variable), for the PROJET-DS4H-905/gemini repository."
+            exit 1
+          fi
+          if [ -z "${UNITY_EMAIL:-}" ] || [ -z "${UNITY_PASSWORD:-}" ]; then
+            echo "::warning::UNITY_EMAIL and/or UNITY_PASSWORD are not set; personal-license activation usually needs both."
+          fi
 
       - name: Restore Library cache
         uses: actions/cache@v6
@@ -172,6 +224,32 @@ jobs:
         with:
           lfs: true
           persist-credentials: false
+
+      - name: Validate Unity license secrets
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "Repository: ${GITHUB_REPOSITORY} | ref: ${GITHUB_REF}"
+          if [ -n "${UNITY_LICENSE:-}" ]; then
+            if printf '%s' "$UNITY_LICENSE" | grep -q '<DeveloperData Value='; then
+              echo "UNITY_LICENSE is set and looks like a raw .ulf file."
+            else
+              echo "::error::UNITY_LICENSE is set but does not look like a raw .ulf file (expected XML containing <DeveloperData Value=...>; not base64)."
+              exit 1
+            fi
+          elif [ -n "${UNITY_SERIAL:-}" ]; then
+            echo "UNITY_SERIAL is set."
+          else
+            echo "::error::Neither UNITY_LICENSE nor UNITY_SERIAL is available to this job. Add it under Settings > Secrets and variables > Actions (repository secrets) or under the 'Unity Build' environment as a SECRET (not a variable), for the PROJET-DS4H-905/gemini repository."
+            exit 1
+          fi
+          if [ -z "${UNITY_EMAIL:-}" ] || [ -z "${UNITY_PASSWORD:-}" ]; then
+            echo "::warning::UNITY_EMAIL and/or UNITY_PASSWORD are not set; personal-license activation usually needs both."
+          fi
 
       - name: Restore Library cache
         uses: actions/cache@v6
