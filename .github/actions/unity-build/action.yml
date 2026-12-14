@@ -99,3 +99,6 @@ runs:
         swapon --show || true
         echo "--- kernel OOM messages (last 15 min) ---"
         sudo journalctl -k --since "-15 min" --no-pager 2>/dev/null | grep -iE "out of memory|oom-kill|killed process" | tail -20 || true
+        echo "--- license hint ---"
+        echo "If the output above shows no OOM and the build exited 137, Unity most likely exited on a license failure."
+        echo "Free stale activations at https://id.unity.com/ (My Account > My Seats, or https://id.unity.com/en/serials)."
