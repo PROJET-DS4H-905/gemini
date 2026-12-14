@@ -1,0 +1,66 @@
+name: Prepare runner memory
+description: Frees disk space and adds swap so heavy Unity builds are not OOM-killed on GitHub-hosted runners.
+
+inputs:
+  swap-size:
+    description: Size of the extra swap file (e.g. 4G, 8G)
+    required: false
+    default: '8G'
+
+runs:
+  using: composite
+  steps:
+    - name: Free disk space
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "--- memory before ---"
+        free -h || true
+        echo "--- swap before ---"
+        swapon --show || true
+        echo "--- disk before ---"
+        df -h /
+
+        # Remove host toolchains/tool cache the Docker-based Unity builds do not use, to make room for swap.
+        sudo rm -rf /opt/hostedtoolcache /usr/local/lib/android /usr/share/dotnet /usr/local/share/boost /opt/ghc /usr/local/.ghcup /usr/share/swift 2>/dev/null || true
+        sudo apt-get clean
+
+        echo "--- disk after ---"
+        df -h /
+
+    - name: Add extra swap
+      shell: bash
+      env:
+        SWAP_SIZE: ${{ inputs.swap-size }}
+      run: |
+        set -euo pipefail
+        swap_dir="/"
+        swapfile="${swap_dir}swapfile-unity"
+
+        if swapon --show --noheadings | awk '{print $1}' | grep -qx "$swapfile"; then
+          echo "Extra swap already active at $swapfile"
+        else
+          avail_kb="$(df --output=avail -k "$swap_dir" | tail -1 | tr -d ' ')"
+          size_bytes="$(numfmt --from=iec "$SWAP_SIZE")"
+          size_kb=$(( size_bytes / 1024 ))
+          reserve_kb=$(( 2 * 1024 * 1024 ))
+
+          if [ "$avail_kb" -lt $(( size_kb + reserve_kb )) ]; then
+            echo "::warning::Not enough free space on ${swap_dir} for ${SWAP_SIZE} swap (available ${avail_kb} KiB); skipping extra swap."
+          else
+            sudo rm -f "$swapfile"
+            if ! sudo fallocate -l "$SWAP_SIZE" "$swapfile"; then
+              size_mb=$(( size_kb / 1024 ))
+              sudo dd if=/dev/zero of="$swapfile" bs=1M count="$size_mb" status=none
+            fi
+            sudo chmod 600 "$swapfile"
+            sudo mkswap "$swapfile" >/dev/null
+            sudo swapon "$swapfile"
+            echo "Added ${SWAP_SIZE} swap at $swapfile"
+          fi
+        fi
+
+        echo "--- memory after ---"
+        free -h || true
+        echo "--- swap after ---"
+        swapon --show || true

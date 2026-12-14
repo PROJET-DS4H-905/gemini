@@ -50,6 +50,9 @@ jobs:
           lfs: true
           persist-credentials: false
 
+      - name: Prepare runner memory
+        uses: ./.github/actions/prepare-runner
+
       - name: Restore Library cache
         uses: ./.github/actions/unity-library-cache
         with:
@@ -97,6 +100,9 @@ jobs:
         with:
           lfs: true
           persist-credentials: false
+
+      - name: Prepare runner memory
+        uses: ./.github/actions/prepare-runner
 
       - name: Restore Library cache
         uses: ./.github/actions/unity-library-cache
@@ -149,6 +155,9 @@ jobs:
         with:
           lfs: true
           persist-credentials: false
+
+      - name: Prepare runner memory
+        uses: ./.github/actions/prepare-runner
 
       - name: Restore Library cache
         uses: ./.github/actions/unity-library-cache

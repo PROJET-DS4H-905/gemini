@@ -86,3 +86,16 @@ runs:
         androidKeyaliasName: ${{ inputs.android-keyalias-name }}
         androidKeyaliasPass: ${{ inputs.android-keyalias-pass }}
         containerRegistryImageVersion: "4"
+
+    - name: Report failure diagnostics
+      if: failure()
+      shell: bash
+      run: |
+        echo "=== Build failed: resource diagnostics ==="
+        free -h || true
+        echo "--- disk ---"
+        df -h / || true
+        echo "--- swap ---"
+        swapon --show || true
+        echo "--- kernel OOM messages (last 15 min) ---"
+        sudo journalctl -k --since "-15 min" --no-pager 2>/dev/null | grep -iE "out of memory|oom-kill|killed process" | tail -20 || true
