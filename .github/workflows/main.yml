@@ -3,23 +3,22 @@ name: Build and Release
 on:
   push:
     branches:
-      - main
-      - test_action
+      - '**'
 
 permissions:
-  contents: write
+  contents: read
 
-# Serialize runs of the same commit; different commits still run in parallel.
+# Serialize runs of the same commit on the same branch; different commits/branches run in parallel.
 concurrency:
-  group: unity-build-${{ github.sha }}
+  group: unity-build-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
-  android:
-    name: Android APK
+  validate-license:
+    name: Validate Unity license
     runs-on: ubuntu-latest
     environment: Unity Build
-    timeout-minutes: 180
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -28,101 +27,70 @@ jobs:
           persist-credentials: false
 
       - name: Validate Unity license secrets
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          set -euo pipefail
-          echo "Repository: ${GITHUB_REPOSITORY} | ref: ${GITHUB_REF}"
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "ANDROID_KEYSTORE_BASE64 is set (environment secrets are reaching this job)."
-          else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set either (check environment secret scoping)."
-          fi
-          if [ -n "${UNITY_LICENSE:-}" ]; then
-            if printf '%s' "$UNITY_LICENSE" | grep -q '<DeveloperData Value='; then
-              echo "UNITY_LICENSE is set and looks like a raw .ulf file."
-            else
-              echo "::error::UNITY_LICENSE is set but does not look like a raw .ulf file (expected XML containing <DeveloperData Value=...>; not base64)."
-              exit 1
-            fi
-          elif [ -n "${UNITY_SERIAL:-}" ]; then
-            echo "UNITY_SERIAL is set."
-          else
-            echo "::error::Neither UNITY_LICENSE nor UNITY_SERIAL is available to this job. Add it under Settings > Secrets and variables > Actions (repository secrets) or under the 'Unity Build' environment as a SECRET (not a variable), for the PROJET-DS4H-905/gemini repository."
-            exit 1
-          fi
-          if [ -z "${UNITY_EMAIL:-}" ] || [ -z "${UNITY_PASSWORD:-}" ]; then
-            echo "::warning::UNITY_EMAIL and/or UNITY_PASSWORD are not set; personal-license activation usually needs both."
-          fi
+        uses: ./.github/actions/validate-unity-license
+        with:
+          unity-license: ${{ secrets.UNITY_LICENSE }}
+          unity-serial: ${{ secrets.UNITY_SERIAL }}
+          unity-email: ${{ secrets.UNITY_EMAIL }}
+          unity-password: ${{ secrets.UNITY_PASSWORD }}
+          android-keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+
+  android:
+    name: Android APK
+    needs: [validate-license]
+    runs-on: ubuntu-latest
+    environment: Unity Build
+    timeout-minutes: 180
+    env:
+      CACHE_SCOPE: android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          lfs: true
+          persist-credentials: false
 
       - name: Restore Library cache
-        uses: actions/cache@v6
+        uses: ./.github/actions/unity-library-cache
         with:
-          path: Library
-          key: Library-${{ runner.os }}-img4-android-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}
-          restore-keys: |
-            Library-${{ runner.os }}-img4-android-
+          scope: ${{ env.CACHE_SCOPE }}
 
       - name: Build Android APK
-        uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        uses: ./.github/actions/unity-build
         with:
-          unityVersion: auto
-          targetPlatform: Android
-          buildName: gemini-android
-          versioning: None
-          androidVersionCode: ${{ github.run_number }}
-          androidExportType: androidPackage
-          androidKeystoreName: release.keystore
-          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
-          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
-          containerRegistryImageVersion: "4"
+          target-platform: Android
+          build-name: gemini-android
+          unity-license: ${{ secrets.UNITY_LICENSE }}
+          unity-serial: ${{ secrets.UNITY_SERIAL }}
+          unity-email: ${{ secrets.UNITY_EMAIL }}
+          unity-password: ${{ secrets.UNITY_PASSWORD }}
+          android-keystore-name: release.keystore
+          android-keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          android-keystore-pass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          android-keyalias-name: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          android-keyalias-pass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
 
-      - name: Publish Android release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          short_sha="${GITHUB_SHA:0:7}"
-          tag="android-${short_sha}"
-          apk="build/Android/gemini-android.apk"
+      - name: Validate Android APK
+        uses: ./.github/actions/validate-apk
+        with:
+          apk-path: build/Android/gemini-android.apk
+          expect-openxr: 'false'
 
-          test -f "$apk"
-          unzip -t "$apk" >/dev/null
-          if unzip -l "$apk" | grep -q 'libopenxr_loader.so'; then
-            echo "::error::Android APK contains the OpenXR loader; committed XR settings were enabled locally."
-            exit 1
-          fi
-
-          asset="${RUNNER_TEMP}/gemini-android-${short_sha}.apk"
-          cp "$apk" "$asset"
-
-          notes="$(printf 'Commit: %s\n\nWorkflow run: %s/%s/actions/runs/%s\nversionCode: %s' \
-            "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_NUMBER")"
-
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "Android ${short_sha}" --notes "$notes"
-          else
-            gh release create "$tag" --target "$GITHUB_SHA" \
-              --title "Android ${short_sha}" --notes "$notes" --latest=false
-          fi
-          gh release upload "$tag" "$asset" --clobber
+      - name: Upload Android APK artifact
+        uses: ./.github/actions/upload-build-artifact
+        with:
+          name: gemini-android-apk
+          path: build/Android/gemini-android.apk
+          retention-days: 30
 
   quest:
     name: Meta Quest APK
+    needs: [validate-license]
     runs-on: ubuntu-latest
     environment: Unity Build
     timeout-minutes: 180
+    env:
+      CACHE_SCOPE: quest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -130,104 +98,49 @@ jobs:
           lfs: true
           persist-credentials: false
 
-      - name: Validate Unity license secrets
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          set -euo pipefail
-          echo "Repository: ${GITHUB_REPOSITORY} | ref: ${GITHUB_REF}"
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "ANDROID_KEYSTORE_BASE64 is set (environment secrets are reaching this job)."
-          else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set either (check environment secret scoping)."
-          fi
-          if [ -n "${UNITY_LICENSE:-}" ]; then
-            if printf '%s' "$UNITY_LICENSE" | grep -q '<DeveloperData Value='; then
-              echo "UNITY_LICENSE is set and looks like a raw .ulf file."
-            else
-              echo "::error::UNITY_LICENSE is set but does not look like a raw .ulf file (expected XML containing <DeveloperData Value=...>; not base64)."
-              exit 1
-            fi
-          elif [ -n "${UNITY_SERIAL:-}" ]; then
-            echo "UNITY_SERIAL is set."
-          else
-            echo "::error::Neither UNITY_LICENSE nor UNITY_SERIAL is available to this job. Add it under Settings > Secrets and variables > Actions (repository secrets) or under the 'Unity Build' environment as a SECRET (not a variable), for the PROJET-DS4H-905/gemini repository."
-            exit 1
-          fi
-          if [ -z "${UNITY_EMAIL:-}" ] || [ -z "${UNITY_PASSWORD:-}" ]; then
-            echo "::warning::UNITY_EMAIL and/or UNITY_PASSWORD are not set; personal-license activation usually needs both."
-          fi
-
       - name: Restore Library cache
-        uses: actions/cache@v6
+        uses: ./.github/actions/unity-library-cache
         with:
-          path: Library
-          key: Library-${{ runner.os }}-img4-quest-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}
-          restore-keys: |
-            Library-${{ runner.os }}-img4-quest-
+          scope: ${{ env.CACHE_SCOPE }}
 
       - name: Build Quest APK
-        uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        uses: ./.github/actions/unity-build
         with:
-          unityVersion: auto
-          targetPlatform: Android
-          buildName: gemini-quest
-          buildMethod: QuestBuild.QuestBuildScript.Build
-          customParameters: "-questXr"
-          versioning: None
-          androidVersionCode: ${{ github.run_number }}
-          androidExportType: androidPackage
-          androidKeystoreName: release.keystore
-          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
-          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
-          containerRegistryImageVersion: "4"
+          target-platform: Android
+          build-name: gemini-quest
+          build-method: QuestBuild.QuestBuildScript.Build
+          custom-parameters: "-questXr"
+          unity-license: ${{ secrets.UNITY_LICENSE }}
+          unity-serial: ${{ secrets.UNITY_SERIAL }}
+          unity-email: ${{ secrets.UNITY_EMAIL }}
+          unity-password: ${{ secrets.UNITY_PASSWORD }}
+          android-keystore-name: release.keystore
+          android-keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          android-keystore-pass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          android-keyalias-name: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          android-keyalias-pass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
 
-      - name: Publish Quest release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          short_sha="${GITHUB_SHA:0:7}"
-          tag="quest-${short_sha}"
-          apk="build/Android/gemini-quest.apk"
+      - name: Validate Quest APK
+        uses: ./.github/actions/validate-apk
+        with:
+          apk-path: build/Android/gemini-quest.apk
+          expect-openxr: 'true'
 
-          test -f "$apk"
-          unzip -t "$apk" >/dev/null
-          if ! unzip -l "$apk" | grep -q 'libopenxr_loader.so'; then
-            echo "::error::Quest APK is missing the OpenXR loader; XR configuration did not apply."
-            exit 1
-          fi
-
-          asset="${RUNNER_TEMP}/gemini-quest-${short_sha}.apk"
-          cp "$apk" "$asset"
-
-          notes="$(printf 'Commit: %s\n\nWorkflow run: %s/%s/actions/runs/%s\nversionCode: %s' \
-            "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_NUMBER")"
-
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "Meta Quest ${short_sha}" --notes "$notes"
-          else
-            gh release create "$tag" --target "$GITHUB_SHA" \
-              --title "Meta Quest ${short_sha}" --notes "$notes" --latest=false
-          fi
-          gh release upload "$tag" "$asset" --clobber
+      - name: Upload Quest APK artifact
+        uses: ./.github/actions/upload-build-artifact
+        with:
+          name: gemini-quest-apk
+          path: build/Android/gemini-quest.apk
+          retention-days: 30
 
   webgl:
     name: WebGL artifact
+    needs: [validate-license]
     runs-on: ubuntu-latest
     environment: Unity Build
     timeout-minutes: 180
+    env:
+      CACHE_SCOPE: webgl
     permissions:
       contents: read
     steps:
@@ -237,65 +150,66 @@ jobs:
           lfs: true
           persist-credentials: false
 
-      - name: Validate Unity license secrets
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          set -euo pipefail
-          echo "Repository: ${GITHUB_REPOSITORY} | ref: ${GITHUB_REF}"
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "ANDROID_KEYSTORE_BASE64 is set (environment secrets are reaching this job)."
-          else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set either (check environment secret scoping)."
-          fi
-          if [ -n "${UNITY_LICENSE:-}" ]; then
-            if printf '%s' "$UNITY_LICENSE" | grep -q '<DeveloperData Value='; then
-              echo "UNITY_LICENSE is set and looks like a raw .ulf file."
-            else
-              echo "::error::UNITY_LICENSE is set but does not look like a raw .ulf file (expected XML containing <DeveloperData Value=...>; not base64)."
-              exit 1
-            fi
-          elif [ -n "${UNITY_SERIAL:-}" ]; then
-            echo "UNITY_SERIAL is set."
-          else
-            echo "::error::Neither UNITY_LICENSE nor UNITY_SERIAL is available to this job. Add it under Settings > Secrets and variables > Actions (repository secrets) or under the 'Unity Build' environment as a SECRET (not a variable), for the PROJET-DS4H-905/gemini repository."
-            exit 1
-          fi
-          if [ -z "${UNITY_EMAIL:-}" ] || [ -z "${UNITY_PASSWORD:-}" ]; then
-            echo "::warning::UNITY_EMAIL and/or UNITY_PASSWORD are not set; personal-license activation usually needs both."
-          fi
-
       - name: Restore Library cache
-        uses: actions/cache@v6
+        uses: ./.github/actions/unity-library-cache
         with:
-          path: Library
-          key: Library-${{ runner.os }}-img4-webgl-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}
-          restore-keys: |
-            Library-${{ runner.os }}-img4-webgl-
+          scope: ${{ env.CACHE_SCOPE }}
 
       - name: Build WebGL
-        uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        uses: ./.github/actions/unity-build
         with:
-          unityVersion: auto
-          targetPlatform: WebGL
-          buildName: gemini-webgl
-          versioning: None
-          containerRegistryImageVersion: "4"
+          target-platform: WebGL
+          build-name: gemini-webgl
+          unity-license: ${{ secrets.UNITY_LICENSE }}
+          unity-serial: ${{ secrets.UNITY_SERIAL }}
+          unity-email: ${{ secrets.UNITY_EMAIL }}
+          unity-password: ${{ secrets.UNITY_PASSWORD }}
 
       - name: Upload WebGL artifact (not a release)
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload-build-artifact
         with:
           name: gemini-webgl-${{ github.sha }}
           path: build/WebGL/gemini-webgl
-          if-no-files-found: error
           retention-days: 90
-          overwrite: true
+
+  release:
+    name: Publish release
+    needs: [android, quest]
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Download APK artifacts
+        uses: ./.github/actions/download-artifacts
+        with:
+          pattern: gemini-*-apk
+          path: dist
+
+      - name: Validate Android APK
+        uses: ./.github/actions/validate-apk
+        with:
+          apk-path: dist/gemini-android.apk
+          expect-openxr: 'false'
+
+      - name: Validate Quest APK
+        uses: ./.github/actions/validate-apk
+        with:
+          apk-path: dist/gemini-quest.apk
+          expect-openxr: 'true'
+
+      - name: Publish release
+        uses: ./.github/actions/publish-release
+        with:
+          asset-paths: |
+            dist/gemini-android.apk
+            dist/gemini-quest.apk
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}

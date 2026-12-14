@@ -1,0 +1,88 @@
+name: Build with GameCI
+description: Runs a Unity build through game-ci/unity-builder with the project's standard settings.
+
+inputs:
+  target-platform:
+    description: Unity build target platform (Android, WebGL, ...)
+    required: true
+  build-name:
+    description: Output build name
+    required: true
+  build-method:
+    description: Optional custom static build method
+    required: false
+    default: ''
+  custom-parameters:
+    description: Optional GameCI custom parameters
+    required: false
+    default: ''
+  versioning:
+    description: GameCI versioning strategy
+    required: false
+    default: 'None'
+  android-export-type:
+    description: Android export type
+    required: false
+    default: 'androidPackage'
+  unity-license:
+    description: Raw Unity .ulf license contents
+    required: false
+    default: ''
+  unity-serial:
+    description: Unity serial number (Pro/Plus)
+    required: false
+    default: ''
+  unity-email:
+    description: Unity account email
+    required: false
+    default: ''
+  unity-password:
+    description: Unity account password
+    required: false
+    default: ''
+  android-keystore-name:
+    description: Android keystore file name
+    required: false
+    default: ''
+  android-keystore-base64:
+    description: Base64 Android keystore contents
+    required: false
+    default: ''
+  android-keystore-pass:
+    description: Android keystore password
+    required: false
+    default: ''
+  android-keyalias-name:
+    description: Android key alias name
+    required: false
+    default: ''
+  android-keyalias-pass:
+    description: Android key alias password
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Build
+      uses: game-ci/unity-builder@v4
+      env:
+        UNITY_LICENSE: ${{ inputs.unity-license }}
+        UNITY_SERIAL: ${{ inputs.unity-serial }}
+        UNITY_EMAIL: ${{ inputs.unity-email }}
+        UNITY_PASSWORD: ${{ inputs.unity-password }}
+      with:
+        unityVersion: auto
+        targetPlatform: ${{ inputs.target-platform }}
+        buildName: ${{ inputs.build-name }}
+        buildMethod: ${{ inputs.build-method }}
+        customParameters: ${{ inputs.custom-parameters }}
+        versioning: ${{ inputs.versioning }}
+        androidVersionCode: ${{ inputs.target-platform == 'Android' && github.run_number || '' }}
+        androidExportType: ${{ inputs.android-export-type }}
+        androidKeystoreName: ${{ inputs.android-keystore-name }}
+        androidKeystoreBase64: ${{ inputs.android-keystore-base64 }}
+        androidKeystorePass: ${{ inputs.android-keystore-pass }}
+        androidKeyaliasName: ${{ inputs.android-keyalias-name }}
+        androidKeyaliasPass: ${{ inputs.android-keyalias-pass }}
+        containerRegistryImageVersion: "4"

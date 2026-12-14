@@ -1,0 +1,60 @@
+name: Validate Unity license secrets
+description: Fails fast if the Unity license secrets are missing or malformed.
+
+inputs:
+  unity-license:
+    description: Raw contents of the Unity .ulf license file
+    required: false
+    default: ''
+  unity-serial:
+    description: Unity serial number (Pro/Plus), if not using a .ulf file
+    required: false
+    default: ''
+  unity-email:
+    description: Unity account email
+    required: false
+    default: ''
+  unity-password:
+    description: Unity account password
+    required: false
+    default: ''
+  android-keystore-base64:
+    description: Base64 Android keystore (only checked for presence, to confirm environment secrets are visible)
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Validate Unity license secrets
+      shell: bash
+      env:
+        UNITY_LICENSE: ${{ inputs.unity-license }}
+        UNITY_SERIAL: ${{ inputs.unity-serial }}
+        UNITY_EMAIL: ${{ inputs.unity-email }}
+        UNITY_PASSWORD: ${{ inputs.unity-password }}
+        ANDROID_KEYSTORE_BASE64: ${{ inputs.android-keystore-base64 }}
+      run: |
+        set -euo pipefail
+        echo "Repository: ${GITHUB_REPOSITORY} | ref: ${GITHUB_REF}"
+        if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+          echo "ANDROID_KEYSTORE_BASE64 is set (environment secrets are reaching this job)."
+        else
+          echo "::warning::ANDROID_KEYSTORE_BASE64 is not set either (check environment secret scoping)."
+        fi
+        if [ -n "${UNITY_LICENSE:-}" ]; then
+          if printf '%s' "$UNITY_LICENSE" | grep -q '<DeveloperData Value='; then
+            echo "UNITY_LICENSE is set and looks like a raw .ulf file."
+          else
+            echo "::error::UNITY_LICENSE is set but does not look like a raw .ulf file (expected XML containing <DeveloperData Value=...>; not base64)."
+            exit 1
+          fi
+        elif [ -n "${UNITY_SERIAL:-}" ]; then
+          echo "UNITY_SERIAL is set."
+        else
+          echo "::error::Neither UNITY_LICENSE nor UNITY_SERIAL is available to this job. Add it under Settings > Secrets and variables > Actions (repository secrets) or under the 'Unity Build' environment as a SECRET (not a variable), for the PROJET-DS4H-905/gemini repository."
+          exit 1
+        fi
+        if [ -z "${UNITY_EMAIL:-}" ] || [ -z "${UNITY_PASSWORD:-}" ]; then
+          echo "::warning::UNITY_EMAIL and/or UNITY_PASSWORD are not set; personal-license activation usually needs both."
+        fi
