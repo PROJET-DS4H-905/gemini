@@ -35,12 +35,17 @@ jobs:
           unity-password: ${{ secrets.UNITY_PASSWORD }}
           android-keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
 
-  android:
-    name: Android APK
+  # One GameCI invocation (one Unity activation/return) builds all three targets:
+  # WebGL in a child Unity process, then Android and Quest in the parent process.
+  build:
+    name: Build Android + Quest + WebGL
     needs: [validate-license]
     runs-on: ubuntu-latest
     environment: Unity Build
-    timeout-minutes: 180
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      packages: read
     env:
       CACHE_SCOPE: android
     steps:
@@ -55,11 +60,19 @@ jobs:
         with:
           scope: ${{ env.CACHE_SCOPE }}
 
-      - name: Build Android APK
+      - name: Log in to GitHub Container Registry
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Pull combined Unity editor image (Android + WebGL)
+        run: docker pull ghcr.io/projet-ds4h-905/unity-editor:6000.6.5f1-android-webgl
+
+      - name: Build Android + Quest + WebGL
         uses: ./.github/actions/unity-build
         with:
           target-platform: Android
           build-name: gemini-android
+          build-method: QuestBuild.QuestBuildScript.BuildAll
+          custom-image: ghcr.io/projet-ds4h-905/unity-editor:6000.6.5f1-android-webgl
           unity-license: ${{ secrets.UNITY_LICENSE }}
           unity-serial: ${{ secrets.UNITY_SERIAL }}
           unity-email: ${{ secrets.UNITY_EMAIL }}
@@ -76,6 +89,12 @@ jobs:
           apk-path: build/Android/gemini-android.apk
           expect-openxr: 'false'
 
+      - name: Validate Quest APK
+        uses: ./.github/actions/validate-apk
+        with:
+          apk-path: build/Android/gemini-quest.apk
+          expect-openxr: 'true'
+
       - name: Upload Android APK artifact
         uses: ./.github/actions/upload-build-artifact
         with:
@@ -83,91 +102,12 @@ jobs:
           path: build/Android/gemini-android.apk
           retention-days: 30
 
-  # Unity Personal licenses allow only a limited number of concurrent activations,
-  # so the Unity builds are chained and run one at a time.
-  quest:
-    name: Meta Quest APK
-    needs: [validate-license, android]
-    if: ${{ !cancelled() && needs.validate-license.result == 'success' }}
-    runs-on: ubuntu-latest
-    environment: Unity Build
-    timeout-minutes: 180
-    env:
-      CACHE_SCOPE: quest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          lfs: true
-          persist-credentials: false
-
-      - name: Restore Library cache
-        uses: ./.github/actions/unity-library-cache
-        with:
-          scope: ${{ env.CACHE_SCOPE }}
-
-      - name: Build Quest APK
-        uses: ./.github/actions/unity-build
-        with:
-          target-platform: Android
-          build-name: gemini-quest
-          build-method: QuestBuild.QuestBuildScript.Build
-          custom-parameters: "-questXr"
-          unity-license: ${{ secrets.UNITY_LICENSE }}
-          unity-serial: ${{ secrets.UNITY_SERIAL }}
-          unity-email: ${{ secrets.UNITY_EMAIL }}
-          unity-password: ${{ secrets.UNITY_PASSWORD }}
-          android-keystore-name: release.keystore
-          android-keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          android-keystore-pass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          android-keyalias-name: ${{ secrets.ANDROID_KEYALIAS_NAME }}
-          android-keyalias-pass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
-
-      - name: Validate Quest APK
-        uses: ./.github/actions/validate-apk
-        with:
-          apk-path: build/Android/gemini-quest.apk
-          expect-openxr: 'true'
-
       - name: Upload Quest APK artifact
         uses: ./.github/actions/upload-build-artifact
         with:
           name: gemini-quest-apk
           path: build/Android/gemini-quest.apk
           retention-days: 30
-
-  webgl:
-    name: WebGL artifact
-    needs: [validate-license, android, quest]
-    if: ${{ !cancelled() && needs.validate-license.result == 'success' }}
-    runs-on: ubuntu-latest
-    environment: Unity Build
-    timeout-minutes: 180
-    env:
-      CACHE_SCOPE: webgl
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          lfs: true
-          persist-credentials: false
-
-      - name: Restore Library cache
-        uses: ./.github/actions/unity-library-cache
-        with:
-          scope: ${{ env.CACHE_SCOPE }}
-
-      - name: Build WebGL
-        uses: ./.github/actions/unity-build
-        with:
-          target-platform: WebGL
-          build-name: gemini-webgl
-          unity-license: ${{ secrets.UNITY_LICENSE }}
-          unity-serial: ${{ secrets.UNITY_SERIAL }}
-          unity-email: ${{ secrets.UNITY_EMAIL }}
-          unity-password: ${{ secrets.UNITY_PASSWORD }}
 
       - name: Upload WebGL artifact (not a release)
         uses: ./.github/actions/upload-build-artifact
@@ -178,7 +118,7 @@ jobs:
 
   release:
     name: Publish release
-    needs: [android, quest]
+    needs: [build]
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     permissions:

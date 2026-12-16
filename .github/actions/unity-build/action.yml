@@ -8,6 +8,10 @@ inputs:
   build-name:
     description: Output build name
     required: true
+  custom-image:
+    description: Custom Unity editor Docker image (with the required build modules installed)
+    required: false
+    default: ''
   build-method:
     description: Optional custom static build method
     required: false
@@ -73,6 +77,7 @@ runs:
         UNITY_PASSWORD: ${{ inputs.unity-password }}
       with:
         unityVersion: auto
+        customImage: ${{ inputs.custom-image }}
         targetPlatform: ${{ inputs.target-platform }}
         buildName: ${{ inputs.build-name }}
         buildMethod: ${{ inputs.build-method }}

@@ -99,6 +99,242 @@ namespace QuestBuild
         }
 
         /// <summary>
+        /// Builds all three CI targets from a single GameCI activation:
+        ///   - WebGL in a child Unity process (Unity cannot switch build targets
+        ///     in one batchmode invocation), using a copy of the project so the
+        ///     child does not contend for the parent's project lock;
+        ///   - Android (plain) and Quest (XR enabled) in this editor process,
+        ///     both on the Android build target.
+        /// </summary>
+        public static void BuildAll()
+        {
+            Dictionary<string, string> options = GetValidatedOptions();
+
+            try
+            {
+                string projectRoot = GetProjectRoot();
+                string androidApk = Path.Combine(projectRoot, "build/Android/gemini-android.apk");
+                string questApk = Path.Combine(projectRoot, "build/Android/gemini-quest.apk");
+
+                Directory.CreateDirectory(Path.GetDirectoryName(androidApk));
+                if (File.Exists(androidApk)) File.Delete(androidApk);
+                if (File.Exists(questApk)) File.Delete(questApk);
+
+                // WebGL has its own build target, so it needs a separate Unity process.
+                ReleaseMemory();
+                BuildWebGLInChildProcess(projectRoot);
+
+                ApplyVersionSettings(options);
+                ApplyAndroidKeystore(options);
+                EditorUserBuildSettings.buildAppBundle = false;
+                EditorUserBuildSettings.exportAsGoogleAndroidProject = false;
+
+                if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
+                    throw new BuildFailedException(
+                        "BuildAll expects the editor to be started with -buildTarget Android " +
+                        $"(active: {EditorUserBuildSettings.activeBuildTarget}).");
+
+                Console.WriteLine("[BuildAll] Building Android APK...");
+                if (!BuildOne(BuildTarget.Android, androidApk) || !File.Exists(androidApk))
+                    throw new BuildFailedException("Android build failed.");
+                ReleaseMemory();
+
+                Console.WriteLine("[BuildAll] Configuring Quest XR and building Quest APK...");
+                ConfigureQuestXr();
+                if (!BuildOne(BuildTarget.Android, questApk) || !File.Exists(questApk))
+                    throw new BuildFailedException("Quest build failed.");
+                ReleaseMemory();
+
+                Console.WriteLine("[BuildAll] All builds completed successfully.");
+                EditorApplication.Exit(0);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[BuildAll] Build failed: {e}");
+                EditorApplication.Exit(104);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Entry point for the WebGL child Unity process launched by BuildAll.
+        /// Started with -buildTarget WebGL on a copy of the project.
+        /// </summary>
+        public static void BuildWebGLChild()
+        {
+            try
+            {
+                if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.WebGL)
+                    throw new BuildFailedException(
+                        "WebGL child build must be started with -buildTarget WebGL " +
+                        $"(active: {EditorUserBuildSettings.activeBuildTarget}).");
+
+                string output = Environment.GetEnvironmentVariable("GEMINI_WEBGL_OUTPUT");
+                if (string.IsNullOrEmpty(output))
+                    output = Path.Combine(GetProjectRoot(), "build/WebGL/gemini-webgl");
+
+                string parentDir = Path.GetDirectoryName(output);
+                if (!string.IsNullOrEmpty(parentDir))
+                    Directory.CreateDirectory(parentDir);
+                if (Directory.Exists(output))
+                    Directory.Delete(output, true);
+
+                Console.WriteLine($"[BuildAll] Building WebGL into {output}...");
+                if (!BuildOne(BuildTarget.WebGL, output) || !Directory.Exists(output))
+                    throw new BuildFailedException("WebGL build failed.");
+
+                Console.WriteLine("[BuildAll] WebGL build succeeded.");
+                EditorApplication.Exit(0);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[BuildAll] WebGL child build failed: {e}");
+                EditorApplication.Exit(104);
+            }
+        }
+
+        private static void BuildWebGLInChildProcess(string projectRoot)
+        {
+            string copyRoot = Path.Combine(Path.GetTempPath(), "gemini-webgl-project");
+            string webglOutput = Path.Combine(projectRoot, "build/WebGL/gemini-webgl");
+            string webglParent = Path.GetDirectoryName(webglOutput);
+            if (!string.IsNullOrEmpty(webglParent))
+                Directory.CreateDirectory(webglParent);
+
+            Console.WriteLine($"[BuildAll] Preparing WebGL project copy at {copyRoot}...");
+            RunProcess(
+                "/bin/bash",
+                $"-c \"rm -rf '{copyRoot}' && mkdir -p '{copyRoot}' && " +
+                $"cp -a '{projectRoot}/Assets' '{projectRoot}/Packages' '{projectRoot}/ProjectSettings' '{copyRoot}/' && " +
+                $"if [ -d '{projectRoot}/Library/PackageCache' ]; then mkdir -p '{copyRoot}/Library' && cp -a '{projectRoot}/Library/PackageCache' '{copyRoot}/Library/'; fi\"",
+                null,
+                "project copy");
+
+            string unityExe = EditorApplication.applicationPath;
+            if (string.IsNullOrEmpty(unityExe) || !File.Exists(unityExe))
+                unityExe = "/opt/unity/Editor/Unity";
+            if (!File.Exists(unityExe))
+                throw new BuildFailedException($"Could not locate the Unity editor executable ({unityExe}).");
+
+            string arguments =
+                "-batchmode -quit" +
+                $" -projectPath \"{copyRoot}\"" +
+                " -buildTarget WebGL" +
+                " -executeMethod QuestBuild.QuestBuildScript.BuildWebGLChild" +
+                " -logFile /dev/stdout";
+
+            Console.WriteLine($"[BuildAll] Starting child Unity for WebGL: {unityExe} {arguments}");
+            var environment = new Dictionary<string, string>
+            {
+                {"GEMINI_WEBGL_OUTPUT", webglOutput},
+            };
+            int exitCode = RunProcess(unityExe, arguments, environment, "WebGL child build");
+
+            try
+            {
+                RunProcess("/bin/bash", $"-c \"rm -rf '{copyRoot}'\"", null, "project copy cleanup");
+            }
+            catch (Exception cleanupError)
+            {
+                Debug.LogWarning($"[BuildAll] Could not remove {copyRoot}: {cleanupError.Message}");
+            }
+
+            if (exitCode != 0 || !Directory.Exists(webglOutput))
+                throw new BuildFailedException($"WebGL child build failed (exit {exitCode}).");
+        }
+
+        private static bool BuildOne(BuildTarget target, string outputPath)
+        {
+            string[] scenes = EditorBuildSettings.scenes
+                .Where(scene => scene.enabled)
+                .Select(scene => scene.path)
+                .ToArray();
+
+            var buildPlayerOptions = new BuildPlayerOptions
+            {
+                scenes = scenes,
+                target = target,
+                locationPathName = outputPath,
+                options = BuildOptions.None,
+            };
+
+            BuildSummary summary = BuildPipeline.BuildPlayer(buildPlayerOptions).summary;
+            ReportSummary(summary);
+            return summary.result == BuildResult.Succeeded;
+        }
+
+        private static void ApplyVersionSettings(Dictionary<string, string> options)
+        {
+            if (options.TryGetValue("buildVersion", out string buildVersion) && buildVersion != "none")
+            {
+                PlayerSettings.bundleVersion = buildVersion;
+                PlayerSettings.macOS.buildNumber = buildVersion;
+            }
+
+            if (options.TryGetValue("androidVersionCode", out string versionCode) && versionCode != "0")
+            {
+                if (!int.TryParse(versionCode, out int parsedVersionCode) || parsedVersionCode <= 0)
+                    throw new BuildFailedException($"Invalid -androidVersionCode '{versionCode}'.");
+                PlayerSettings.Android.bundleVersionCode = parsedVersionCode;
+            }
+
+            if (options.TryGetValue("androidTargetSdkVersion", out string targetSdk) &&
+                !string.IsNullOrEmpty(targetSdk))
+            {
+                if (!Enum.TryParse(targetSdk, out AndroidSdkVersions sdk))
+                {
+                    Debug.LogWarning(
+                        $"Failed to parse -androidTargetSdkVersion '{targetSdk}'; using AndroidApiLevelAuto.");
+                    sdk = AndroidSdkVersions.AndroidApiLevelAuto;
+                }
+                PlayerSettings.Android.targetSdkVersion = sdk;
+            }
+        }
+
+        private static string GetProjectRoot()
+        {
+            DirectoryInfo projectDir = Directory.GetParent(Application.dataPath);
+            return projectDir != null ? projectDir.FullName : Directory.GetCurrentDirectory();
+        }
+
+        private static void ReleaseMemory()
+        {
+            EditorUtility.UnloadUnusedAssetsImmediate();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+
+        private static int RunProcess(
+            string fileName,
+            string arguments,
+            Dictionary<string, string> environment,
+            string label)
+        {
+            var startInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = fileName,
+                Arguments = arguments,
+                UseShellExecute = false,
+            };
+
+            if (environment != null)
+            {
+                foreach (KeyValuePair<string, string> pair in environment)
+                    startInfo.EnvironmentVariables[pair.Key] = pair.Value;
+            }
+
+            using (System.Diagnostics.Process process = System.Diagnostics.Process.Start(startInfo))
+            {
+                if (process == null)
+                    throw new BuildFailedException($"Could not start process for {label}.");
+                process.WaitForExit();
+                Console.WriteLine($"[BuildAll] {label} exited with code {process.ExitCode}.");
+                return process.ExitCode;
+            }
+        }
+
+        /// <summary>
         /// Enables the OpenXR loader and Meta Quest features for the Android build.
         /// Public so it can be smoke-tested with -executeMethod.
         /// The changes live only in the build workspace; the committed XR assets are untouched.
