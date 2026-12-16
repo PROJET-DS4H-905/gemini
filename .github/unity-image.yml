@@ -1,9 +1,0 @@
-version: 1
-engine: unity
-unityVersion: 6000.6.5f1
-changeset: 3ff58d469c8a
-baseOs: ubuntu
-modules:
-  - android
-  - webgl
-tag: ghcr.io/projet-ds4h-905/unity-editor:6000.6.5f1-android-webgl
