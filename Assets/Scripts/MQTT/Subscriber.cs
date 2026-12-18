@@ -19,6 +19,8 @@ public class Subscriber : MonoBehaviour {
 
   public string topic;
 
+  private string FullTopic => connector != null ? connector.ResolveTopic(topic) : topic;
+
 //-------------Unity LifeCycles-------------
   private void OnEnable()
   {
@@ -33,7 +35,7 @@ public class Subscriber : MonoBehaviour {
 
     connector.OnConnected -= InitSubscriber;
     connector.Connection.MessageReceived -= OnMessageReceived;
-    connector.Connection.Unsubscribe(topic);
+    connector.Connection.Unsubscribe(FullTopic);
   }
 
   private void Update()
@@ -60,13 +62,13 @@ public class Subscriber : MonoBehaviour {
     connector.OnConnected -= InitSubscriber;
 
     connector.Connection.MessageReceived += OnMessageReceived;
-    connector.Connection.Subscribe(topic, MqttQosLevel.AtMostOnce);
+    connector.Connection.Subscribe(FullTopic, desiredValues);
   }
 
   void OnMessageReceived(string receivedTopic, byte[] payload)
   {
     // Check if the topic is the desired one
-    if (topic != receivedTopic) return;
+    if (FullTopic != receivedTopic) return;
 
     string msg = Encoding.UTF8.GetString(payload);
 

@@ -6,6 +6,12 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/FABLAB/Scenes/Salle2_FABLAB.unity
+    guid: e7ffe685df6c5e3439ae3c1b1c421e1c
+  - enabled: 0
+    path: Assets/FABLAB/Scenes/Salle_FABLAB.unity
+    guid: 647f3e7e13b710d4fb24be25a69e4ba4
+  - enabled: 0
     path: Assets/Scenes/SampleScene.unity
     guid: 99c9720ab356a0642a771bea13969a05
   m_configObjects:
