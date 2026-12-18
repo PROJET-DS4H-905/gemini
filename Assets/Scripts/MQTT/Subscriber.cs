@@ -10,8 +10,18 @@ using Newtonsoft.Json.Linq;
 
 public class Subscriber : MonoBehaviour {
 
+  [System.Serializable]
+  public struct DesiredValue
+  {
+    [Tooltip("Nom technique du champ dans le JSON (peut être un chemin, ex : buse.temp).")]
+    public string technicalName;
+
+    [Tooltip("Nom affiché à l'écran. Vide = dernier segment du nom technique.")]
+    public string displayName;
+  }
+
   [SerializeField] private Connector connector;
-  [SerializeField] private string[] desiredValues;
+  [SerializeField] private DesiredValue[] desiredValues;
   private Coroutine waitRoutine;
   private bool logicStarted;
   [SerializeField] private TMPro.TMP_Text textField;
@@ -62,7 +72,21 @@ public class Subscriber : MonoBehaviour {
     connector.OnConnected -= InitSubscriber;
 
     connector.Connection.MessageReceived += OnMessageReceived;
-    connector.Connection.Subscribe(FullTopic, desiredValues);
+    connector.Connection.Subscribe(FullTopic, GetTechnicalNames());
+  }
+
+  private string[] GetTechnicalNames()
+  {
+    if (desiredValues == null)
+      return null;
+
+    var names = new List<string>(desiredValues.Length);
+    foreach (DesiredValue entry in desiredValues)
+    {
+      if (!string.IsNullOrEmpty(entry.technicalName))
+        names.Add(entry.technicalName);
+    }
+    return names.ToArray();
   }
 
   void OnMessageReceived(string receivedTopic, byte[] payload)
@@ -83,8 +107,12 @@ public class Subscriber : MonoBehaviour {
       if (data == null) return;
 
       var sb = new StringBuilder();
-      foreach (string keyString in desiredValues)
+      foreach (DesiredValue entry in desiredValues)
       {
+        string keyString = entry.technicalName;
+        if (string.IsNullOrEmpty(keyString))
+          continue;
+
         string[] parts = keyString.Split('.');
         JToken token = data;
         bool found = true;
@@ -101,7 +129,8 @@ public class Subscriber : MonoBehaviour {
         }
 
         string last = parts[parts.Length - 1];
-        sb.AppendLine($"{last}: {(found ? token.ToString() : "<not found>")}");
+        string label = string.IsNullOrEmpty(entry.displayName) ? last : entry.displayName;
+        sb.AppendLine($"{label}: {(found ? token.ToString() : "<not found>")}");
       }
       pendingText = sb.ToString();
     }
